@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FH6 Road Finder – Undiscovered Roads sichtbar machen</title>
+<meta name="description" content="Erkennt graue, unentdeckte Straßen in Forza Horizon 6 per Screen-Capture und hebt sie in Echtzeit farbig hervor.">
+<meta name="theme-color" content="#0b0b12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0b0b12; --panel:#14141e; --panel-2:#191926; --line:#26263a;
+    --text:#e8e8f0; --muted:#8a8a9e; --accent:#ff00ff; --tele:#ffc83c;
+    --radius:10px;
+    --display:"Saira Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body:system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono:ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  }
+  *{box-sizing:border-box; margin:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--text); font-family:var(--body);
+    font-size:14.5px; line-height:1.5;
+    background-image:radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255,0,255,.07), transparent);
+  }
+  .wrap{max-width:1280px; margin:0 auto; padding:20px 20px 48px}
+
+  header{display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; padding:6px 0 18px}
+  h1{
+    font-family:var(--display); font-weight:700; font-size:30px; letter-spacing:.04em;
+    text-transform:uppercase;
+  }
+  h1 .fx{color:var(--accent)}
+  header .sub{color:var(--muted); font-size:13px}
+
+  .layout{display:grid; grid-template-columns:1fr 320px; gap:18px; align-items:start}
+  @media (max-width:920px){ .layout{grid-template-columns:1fr} }
+
+  /* ---------- Viewport / HUD ---------- */
+  .stage{
+    position:relative; background:#06060a; border:1px solid var(--line);
+    border-radius:var(--radius); overflow:hidden; aspect-ratio:16/9;
+  }
+  .stage canvas{width:100%; height:100%; display:block; cursor:crosshair}
+  .stage .corner{position:absolute; width:22px; height:22px; border:2px solid var(--accent); opacity:.85; pointer-events:none}
+  .corner.tl{top:10px; left:10px; border-right:0; border-bottom:0}
+  .corner.tr{top:10px; right:10px; border-left:0; border-bottom:0}
+  .corner.bl{bottom:10px; left:10px; border-right:0; border-top:0}
+  .corner.br{bottom:10px; right:10px; border-left:0; border-top:0}
+
+  .stage .empty{
+    position:absolute; inset:0; display:flex; flex-direction:column; gap:14px;
+    align-items:center; justify-content:center; text-align:center; padding:24px;
+  }
+  .empty p{color:var(--muted); max-width:46ch}
+  .stage.live .empty{display:none}
+
+  .telemetry{
+    position:absolute; left:0; right:0; bottom:0; display:flex; gap:18px;
+    padding:8px 14px; font-family:var(--mono); font-size:12px; color:var(--tele);
+    background:linear-gradient(transparent, rgba(6,6,10,.85) 40%);
+    pointer-events:none; visibility:hidden;
+  }
+  .stage.live .telemetry{visibility:visible}
+  .telemetry b{color:var(--text); font-weight:400}
+
+  .stage-actions{display:flex; gap:10px; flex-wrap:wrap; margin-top:12px}
+
+  /* ---------- Buttons ---------- */
+  button{
+    font-family:var(--display); font-size:15px; letter-spacing:.06em; text-transform:uppercase;
+    background:var(--accent); color:#0b0b12; border:0; border-radius:8px;
+    padding:10px 18px; cursor:pointer; font-weight:700;
+  }
+  button:hover{filter:brightness(1.12)}
+  button:focus-visible{outline:2px solid var(--text); outline-offset:2px}
+  button.ghost{background:transparent; color:var(--text); border:1px solid var(--line)}
+  button.ghost:hover{border-color:var(--accent); filter:none}
+  button[disabled]{opacity:.4; cursor:not-allowed}
+
+  /* ---------- Control rail ---------- */
+  .rail{display:flex; flex-direction:column; gap:14px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px}
+  .card h2{
+    font-family:var(--display); font-size:14px; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--muted); margin-bottom:12px; font-weight:500;
+  }
+  .row{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px}
+  .row:last-child{margin-bottom:0}
+  label{font-size:13px}
+  .val{font-family:var(--mono); font-size:12px; color:var(--tele); min-width:38px; text-align:right}
+
+  input[type=range]{flex:1; accent-color:var(--accent); min-width:90px}
+  input[type=checkbox]{width:18px; height:18px; accent-color:var(--accent); cursor:pointer}
+  input[type=color]{
+    width:42px; height:28px; border:1px solid var(--line); border-radius:6px;
+    background:var(--panel-2); padding:2px; cursor:pointer; flex:none;
+  }
+  .colorpair{display:flex; align-items:center; gap:8px}
+  input.hex{
+    width:92px; background:var(--panel-2); color:var(--text); border:1px solid var(--line);
+    border-radius:6px; padding:6px 8px; font-family:var(--mono); font-size:12px;
+    text-transform:uppercase; letter-spacing:.04em;
+  }
+  input.hex.bad{border-color:#ff5577; color:#ff7799}
+  select{
+    background:var(--panel-2); color:var(--text); border:1px solid var(--line);
+    border-radius:6px; padding:6px 8px; font-size:13px;
+  }
+  input:focus-visible, select:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
+
+  .hint{font-size:12.5px; color:var(--muted)}
+  .hint b{color:var(--text); font-weight:600}
+  .swatch{display:inline-block; width:11px; height:11px; border-radius:3px; vertical-align:-1px; border:1px solid var(--line)}
+
+  /* ---------- Guide ---------- */
+  .guide{margin-top:26px}
+  .guide h2{font-family:var(--display); font-size:18px; letter-spacing:.08em; text-transform:uppercase; margin-bottom:10px}
+  .guide ol{padding-left:20px; color:var(--muted); max-width:78ch}
+  .guide li{margin-bottom:6px}
+  .guide li b{color:var(--text)}
+
+  @media (prefers-reduced-motion:no-preference){
+    .stage.live .corner{animation:blink 2.4s ease-in-out infinite}
+    @keyframes blink{0%,100%{opacity:.85} 50%{opacity:.35}}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>FH6 <span class="fx">Road Finder</span></h1>
+    <span class="sub">Unentdeckte Straßen per Screen-Capture in Echtzeit hervorheben · läuft komplett lokal im Browser</span>
+  </header>
+
+  <div class="layout">
+    <div>
+      <div class="stage" id="stage">
+        <canvas id="gl"></canvas>
+        <div class="corner tl"></div><div class="corner tr"></div>
+        <div class="corner bl"></div><div class="corner br"></div>
+        <div class="empty">
+          <button id="btnShare">Screen teilen</button>
+          <p>Wähle im Dialog das Forza-Horizon-6-Fenster (oder den Monitor mit der Ingame-Karte).
+             Graue, unentdeckte Straßen werden live eingefärbt. Es verlässt nichts deinen Rechner.</p>
+        </div>
+        <div class="telemetry">
+          <span>FPS <b id="tFps">–</b></span>
+          <span>Quelle <b id="tRes">–</b></span>
+          <span>Treffer <b id="tCov">–</b></span>
+          <span id="tPick">Klick ins Bild = Grauton aufnehmen</span>
+        </div>
+      </div>
+      <div class="stage-actions">
+        <button id="btnStop" class="ghost" disabled>Teilen beenden</button>
+        <button id="btnPip" class="ghost" disabled>Als Overlay-Fenster lösen (PiP)</button>
+        <button id="btnFreeze" class="ghost" disabled>Standbild</button>
+      </div>
+
+      <section class="guide">
+        <h2>So nutzt du Spiel & App nebeneinander</h2>
+        <ol>
+          <li><b>Zweiter Monitor (ideal):</b> Forza auf Monitor 1, diese App auf Monitor 2. Beim Teilen „Monitor 1“ wählen.</li>
+          <li><b>Ein Monitor:</b> Forza im rahmenlosen Fenstermodus starten, dann <b>„Als Overlay-Fenster lösen (PiP)“</b> klicken – die gefilterte Ansicht schwebt als kleines Always-on-top-Fenster über dem Spiel und lässt sich frei verschieben und skalieren.</li>
+          <li><b>Beste Erkennung:</b> Ingame-Karte öffnen, hineinzoomen, dann hier mit einem Klick auf eine graue Straße den exakten Grauton aufnehmen und die Toleranzen fein nachregeln.</li>
+          <li><b>Performance:</b> Bei hoher Auflösung die Verarbeitungsauflösung auf 75 % oder 50 % stellen – die Erkennung bleibt zuverlässig, die Latenz sinkt.</li>
+        </ol>
+      </section>
+    </div>
+
+    <aside class="rail">
+      <div class="card">
+        <h2>Erkennung</h2>
+        <div class="row">
+          <label for="thr">Helligkeits-Toleranz</label>
+          <input type="range" id="thr" min="1" max="60" value="22">
+          <span class="val" id="thrV">22</span>
+        </div>
+        <div class="row">
+          <label for="sat">Grau-Toleranz (Sättigung)</label>
+          <input type="range" id="sat" min="1" max="60" value="14">
+          <span class="val" id="satV">14</span>
+        </div>
+        <div class="row">
+          <label for="target">Ziel-Grau</label>
+          <div class="colorpair">
+            <input type="color" id="target" value="#808080">
+            <input type="text" class="hex" id="targetHex" value="#808080" maxlength="7" spellcheck="false" aria-label="Ziel-Grau als Farbcode">
+          </div>
+        </div>
+        <p class="hint">Standard <span class="swatch" style="background:#808080"></span> <b>#808080</b>. Tipp: Klicke im Livebild direkt auf eine unentdeckte Straße, um deren Grauton exakt zu übernehmen.</p>
+      </div>
+
+      <div class="card">
+        <h2>Hervorhebung</h2>
+        <div class="row">
+          <label for="hl">Highlight-Farbe</label>
+          <div class="colorpair">
+            <input type="color" id="hl" value="#ff00ff">
+            <input type="text" class="hex" id="hlHex" value="#FF00FF" maxlength="7" spellcheck="false" aria-label="Highlight-Farbe als Farbcode">
+          </div>
+        </div>
+        <div class="row">
+          <label for="mode">Modus</label>
+          <select id="mode">
+            <option value="0">Ersetzen</option>
+            <option value="1" selected>Überlagern</option>
+            <option value="2">Pulsieren</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="str">Deckkraft</label>
+          <input type="range" id="str" min="10" max="100" value="90">
+          <span class="val" id="strV">90%</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Straßen-Anschluss (extra stark)</h2>
+        <div class="row">
+          <label for="adjOn">Anschlüsse hervorheben</label>
+          <input type="checkbox" id="adjOn" checked>
+        </div>
+        <div class="row">
+          <label for="road">Straßen-Farbe</label>
+          <div class="colorpair">
+            <input type="color" id="road" value="#f7f7f7">
+            <input type="text" class="hex" id="roadHex" value="#F7F7F7" maxlength="7" spellcheck="false" aria-label="Straßen-Farbe als Farbcode">
+          </div>
+        </div>
+        <div class="row">
+          <label for="offroad">Offroad-Farbe</label>
+          <div class="colorpair">
+            <input type="color" id="offroad" value="#ff7e51">
+            <input type="text" class="hex" id="offroadHex" value="#FF7E51" maxlength="7" spellcheck="false" aria-label="Offroad-Farbe als Farbcode">
+          </div>
+        </div>
+        <div class="row">
+          <label for="connTol">Farb-Toleranz</label>
+          <input type="range" id="connTol" min="5" max="40" value="18">
+          <span class="val" id="connTolV">18</span>
+        </div>
+        <div class="row">
+          <label for="radius">Anschluss-Radius (px)</label>
+          <input type="range" id="radius" min="1" max="8" value="3">
+          <span class="val" id="radiusV">3</span>
+        </div>
+        <div class="row">
+          <label for="adjStr">Boost-Stärke</label>
+          <input type="range" id="adjStr" min="50" max="100" value="100">
+          <span class="val" id="adjStrV">100%</span>
+        </div>
+        <p class="hint">Graue Stücke, die nur wenige Pixel neben einer schon entdeckten Straße <span class="swatch" style="background:#f7f7f7"></span> oder Offroad-Strecke <span class="swatch" style="background:#ff7e51"></span> liegen, leuchten mit voller Deckkraft und pulsierendem Glühen – das sind die Anschlüsse zum Anfahren.</p>
+      </div>
+
+      <div class="card">
+        <h2>Performance</h2>
+        <div class="row">
+          <label for="scale">Verarbeitungsauflösung</label>
+          <select id="scale">
+            <option value="1">100 %</option>
+            <option value="0.75">75 %</option>
+            <option value="0.5">50 %</option>
+          </select>
+        </div>
+        <p class="hint">Die Filterung läuft als WebGL-Shader auf der GPU – auch 4K-Quellen bleiben flüssig. Niedrigere Auflösung reduziert Latenz zusätzlich.</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+/* ---------- DOM ---------- */
+const $ = id => document.getElementById(id);
+const stage = $("stage"), canvas = $("gl");
+const btnShare = $("btnShare"), btnStop = $("btnStop"), btnPip = $("btnPip"), btnFreeze = $("btnFreeze");
+const ui = {
+  thr: $("thr"), thrV: $("thrV"),
+  sat: $("sat"), satV: $("satV"),
+  target: $("target"), hl: $("hl"),
+  targetHex: $("targetHex"), hlHex: $("hlHex"),
+  mode: $("mode"), str: $("str"), strV: $("strV"),
+  road: $("road"), roadHex: $("roadHex"),
+  offroad: $("offroad"), offroadHex: $("offroadHex"),
+  connTol: $("connTol"), connTolV: $("connTolV"),
+  radius: $("radius"), radiusV: $("radiusV"),
+  adjOn: $("adjOn"), adjStr: $("adjStr"), adjStrV: $("adjStrV"),
+  scale: $("scale"),
+  tFps: $("tFps"), tRes: $("tRes"), tCov: $("tCov"), tPick: $("tPick"),
+};
+
+/* ---------- State ---------- */
+const video = document.createElement("video");
+video.muted = true; video.playsInline = true;
+let stream = null, rafId = 0, frozen = false;
+let pipVideo = null;
+
+/* ---------- WebGL setup ---------- */
+const gl = canvas.getContext("webgl", { premultipliedAlpha:false, antialias:false, preserveDrawingBuffer:false });
+if (!gl) { alert("WebGL wird von diesem Browser nicht unterstützt."); return; }
+
+const VS = `
+attribute vec2 p;
+varying vec2 v;
+void main(){ v = vec2(p.x*0.5+0.5, 0.5-p.y*0.5); gl_Position = vec4(p,0.,1.); }`;
+
+const FS = `
+precision mediump float;
+varying vec2 v;
+uniform sampler2D tex;
+uniform vec3 uTarget;     // Ziel-Grau (linear 0..1)
+uniform vec3 uHighlight;  // Highlight-Farbe
+uniform float uLumTol;    // Helligkeits-Toleranz
+uniform float uSatTol;    // Sättigungs-Toleranz
+uniform float uStrength;  // Deckkraft
+uniform float uMode;      // 0 ersetzen, 1 überlagern, 2 pulsieren
+uniform float uTime;
+
+// --- Anschluss-Erkennung (graue Stücke direkt neben entdeckten Straßen) ---
+uniform vec3 uRoad;       // entdeckte Straße (#F7F7F7)
+uniform vec3 uOffroad;    // entdeckte Offroad-Strecke (#FF7E51)
+uniform float uConnTol;   // Farbtoleranz für Straße/Offroad
+uniform float uAdjEnable; // 0/1 Feature an
+uniform float uAdjStr;    // Boost-Stärke 0..1
+uniform vec2  uTexel;     // 1/Auflösung
+uniform float uRadius;    // Anschluss-Radius in Pixeln
+
+const float PI2 = 6.2831853;
+
+void main(){
+  vec3 c = texture2D(tex, v).rgb;
+
+  // Luminanz-Abstand zum Ziel-Grau
+  float lum  = dot(c, vec3(0.299, 0.587, 0.114));
+  float tLum = dot(uTarget, vec3(0.299, 0.587, 0.114));
+  float dLum = abs(lum - tLum);
+
+  // "Grauheit": Spannweite der Kanäle (echte Straßen sind nahezu unbunt)
+  float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+
+  // Weiche Kanten statt hartem Cut -> ruhigeres Bild, robuster bei Kantenglättung
+  float m = (1.0 - smoothstep(uLumTol * 0.65, uLumTol, dLum))
+          * (1.0 - smoothstep(uSatTol * 0.65, uSatTol, sat));
+
+  // --- Anschluss-Boost: liegt neben diesem grauen Pixel eine entdeckte Straße? ---
+  float adj = 0.0;
+  if (uAdjEnable > 0.5 && m > 0.04) {
+    for (int i = 0; i < 8; i++) {                 // 8 Richtungen
+      float a = (float(i) / 8.0) * PI2;
+      vec2 dir = vec2(cos(a), sin(a));
+      for (int j = 1; j <= 2; j++) {              // 2 Abstände innerhalb des Radius
+        vec2 off = dir * uTexel * uRadius * (float(j) / 2.0);
+        vec3 n = texture2D(tex, v + off).rgb;
+        float dRoad = distance(n, uRoad);
+        float dOff  = distance(n, uOffroad);
+        if (dRoad < uConnTol || dOff < uConnTol * 1.4) adj = 1.0;
+      }
+    }
+  }
+  adj *= m;  // nur graue Pixel, die wirklich am Anschluss liegen
+
+  // --- Standard-Highlight ---
+  float k = m * uStrength;
+  if (uMode > 1.5) k *= 0.62 + 0.38 * sin(uTime * 4.0);          // Pulsieren
+  vec3 outColor = (uMode < 0.5)
+    ? mix(c, uHighlight, step(0.18, m) * uStrength)               // Ersetzen (hart)
+    : mix(c, uHighlight, k);                                      // Überlagern (weich)
+
+  // --- Anschluss extrem stark: volle Deckkraft + pulsierendes Glühen ---
+  if (adj > 0.0) {
+    float pulse = 0.55 + 0.45 * sin(uTime * 6.0);
+    float boost = adj * uAdjStr;
+    outColor = mix(outColor, uHighlight, boost);                 // bis volle Deckkraft
+    outColor += uHighlight * boost * 0.6 * pulse;                // additives Leuchten
+  }
+
+  gl_FragColor = vec4(min(outColor, vec3(1.0)), 1.0);
+}`;
+
+function compile(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const locP = gl.getAttribLocation(prog, "p");
+gl.enableVertexAttribArray(locP);
+gl.vertexAttribPointer(locP, 2, gl.FLOAT, false, 0, 0);
+
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+const U = {};
+for (const n of ["uTarget","uHighlight","uLumTol","uSatTol","uStrength","uMode","uTime",
+                 "uRoad","uOffroad","uConnTol","uAdjEnable","uAdjStr","uTexel","uRadius"])
+  U[n] = gl.getUniformLocation(prog, n);
+
+/* ---------- Helpers ---------- */
+const hex2rgb = h => [1,3,5].map(i => parseInt(h.slice(i, i+2), 16) / 255);
+
+function pushUniforms(t){
+  gl.uniform3fv(U.uTarget, hex2rgb(ui.target.value));
+  gl.uniform3fv(U.uHighlight, hex2rgb(ui.hl.value));
+  gl.uniform1f(U.uLumTol, ui.thr.value / 255);
+  gl.uniform1f(U.uSatTol, ui.sat.value / 255);
+  gl.uniform1f(U.uStrength, ui.str.value / 100);
+  gl.uniform1f(U.uMode, +ui.mode.value);
+  gl.uniform1f(U.uTime, t / 1000);
+  // Anschluss-Erkennung
+  gl.uniform3fv(U.uRoad, hex2rgb(ui.road.value));
+  gl.uniform3fv(U.uOffroad, hex2rgb(ui.offroad.value));
+  gl.uniform1f(U.uConnTol, ui.connTol.value / 140);
+  gl.uniform1f(U.uAdjEnable, ui.adjOn.checked ? 1 : 0);
+  gl.uniform1f(U.uAdjStr, ui.adjStr.value / 100);
+  gl.uniform1f(U.uRadius, +ui.radius.value);
+  gl.uniform2f(U.uTexel, 1 / canvas.width, 1 / canvas.height);
+}
+
+function fitCanvas(){
+  const s = +ui.scale.value;
+  const w = Math.max(2, Math.round((video.videoWidth  || 1280) * s));
+  const h = Math.max(2, Math.round((video.videoHeight ||  720) * s));
+  if (canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+    gl.viewport(0, 0, w, h);
+  }
+}
+
+/* ---------- Render loop ---------- */
+let frames = 0, lastFpsT = performance.now();
+function render(t){
+  rafId = requestAnimationFrame(render);
+  if (video.readyState < 2) return;
+  fitCanvas();
+  if (!frozen){
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
+  }
+  pushUniforms(t);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  frames++;
+  const now = performance.now();
+  if (now - lastFpsT >= 1000){
+    ui.tFps.textContent = frames;
+    frames = 0; lastFpsT = now;
+  }
+}
+
+/* ---------- Coverage telemetry (CPU, winzig & selten) ---------- */
+const cov = document.createElement("canvas"); cov.width = 96; cov.height = 54;
+const covCtx = cov.getContext("2d", { willReadFrequently:true });
+setInterval(() => {
+  if (!stream || video.readyState < 2) return;
+  covCtx.drawImage(video, 0, 0, 96, 54);
+  const d = covCtx.getImageData(0, 0, 96, 54).data;
+  const [tr, tg, tb] = hex2rgb(ui.target.value).map(x => x * 255);
+  const tLum = 0.299*tr + 0.587*tg + 0.114*tb;
+  const lumTol = +ui.thr.value, satTol = +ui.sat.value;
+  let hit = 0;
+  for (let i = 0; i < d.length; i += 4){
+    const r = d[i], g = d[i+1], b = d[i+2];
+    const lum = 0.299*r + 0.587*g + 0.114*b;
+    const sat = Math.max(r,g,b) - Math.min(r,g,b);
+    if (Math.abs(lum - tLum) < lumTol && sat < satTol) hit++;
+  }
+  ui.tCov.textContent = (100 * hit / (d.length / 4)).toFixed(1) + " %";
+}, 600);
+
+/* ---------- Pipette: Klick ins Bild übernimmt Grauton ---------- */
+canvas.addEventListener("click", e => {
+  if (!stream || video.readyState < 2) return;
+  const r = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / r.width  * video.videoWidth);
+  const y = Math.floor((e.clientY - r.top)  / r.height * video.videoHeight);
+  const c1 = document.createElement("canvas"); c1.width = c1.height = 1;
+  const cx = c1.getContext("2d");
+  cx.drawImage(video, x, y, 1, 1, 0, 0, 1, 1);
+  const [pr, pg, pb] = cx.getImageData(0, 0, 1, 1).data;
+  const hex = "#" + [pr, pg, pb].map(v => v.toString(16).padStart(2, "0")).join("");
+  ui.target.value = hex;
+  ui.targetHex.value = hex.toUpperCase();
+  ui.targetHex.classList.remove("bad");
+  ui.tPick.textContent = "Ziel-Grau übernommen: " + hex;
+  setTimeout(() => ui.tPick.textContent = "Klick ins Bild = Grauton aufnehmen", 2500);
+});
+
+/* ---------- Screen share ---------- */
+btnShare.addEventListener("click", async () => {
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60 }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+      audio: false
+    });
+  } catch { return; } // Nutzer hat abgebrochen
+  video.srcObject = stream;
+  await video.play();
+  stage.classList.add("live");
+  btnStop.disabled = btnFreeze.disabled = false;
+  btnPip.disabled = !(document.pictureInPictureEnabled);
+  ui.tRes.textContent = video.videoWidth + "×" + video.videoHeight;
+  stream.getVideoTracks()[0].addEventListener("ended", stopShare);
+  cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(render);
+});
+
+function stopShare(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; frozen = false;
+  cancelAnimationFrame(rafId);
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(()=>{});
+  stage.classList.remove("live");
+  btnStop.disabled = btnPip.disabled = btnFreeze.disabled = true;
+  btnFreeze.textContent = "Standbild";
+  ui.tFps.textContent = ui.tRes.textContent = ui.tCov.textContent = "–";
+}
+btnStop.addEventListener("click", stopShare);
+
+/* ---------- Standbild (zum ruhigen Feinjustieren) ---------- */
+btnFreeze.addEventListener("click", () => {
+  frozen = !frozen;
+  btnFreeze.textContent = frozen ? "Live fortsetzen" : "Standbild";
+});
+
+/* ---------- Picture-in-Picture Overlay ---------- */
+btnPip.addEventListener("click", async () => {
+  try {
+    if (document.pictureInPictureElement){
+      await document.exitPictureInPicture();
+      return;
+    }
+    if (!pipVideo){
+      pipVideo = document.createElement("video");
+      pipVideo.muted = true; pipVideo.playsInline = true;
+      pipVideo.srcObject = canvas.captureStream(30);
+    }
+    await pipVideo.play();
+    await pipVideo.requestPictureInPicture();
+  } catch (err) {
+    ui.tPick.textContent = "PiP nicht verfügbar: " + err.message;
+  }
+});
+
+/* ---------- UI value labels ---------- */
+ui.thr.addEventListener("input", () => ui.thrV.textContent = ui.thr.value);
+ui.sat.addEventListener("input", () => ui.satV.textContent = ui.sat.value);
+ui.str.addEventListener("input", () => ui.strV.textContent = ui.str.value + "%");
+ui.connTol.addEventListener("input", () => ui.connTolV.textContent = ui.connTol.value);
+ui.radius.addEventListener("input", () => ui.radiusV.textContent = ui.radius.value);
+ui.adjStr.addEventListener("input", () => ui.adjStrV.textContent = ui.adjStr.value + "%");
+
+/* ---------- Farbcode <-> Farbwähler synchron ---------- */
+function linkColor(picker, hexBox){
+  // Farbwähler -> Textfeld
+  picker.addEventListener("input", () => {
+    hexBox.value = picker.value.toUpperCase();
+    hexBox.classList.remove("bad");
+  });
+  // Textfeld -> Farbwähler (akzeptiert mit/ohne #, 3- oder 6-stellig)
+  const apply = () => {
+    let v = hexBox.value.trim().replace(/^#/, "");
+    if (v.length === 3) v = v.split("").map(c => c + c).join("");
+    if (/^[0-9a-fA-F]{6}$/.test(v)){
+      picker.value = "#" + v;
+      hexBox.value = "#" + v.toUpperCase();
+      hexBox.classList.remove("bad");
+    } else {
+      hexBox.classList.add("bad");
+    }
+  };
+  hexBox.addEventListener("input", apply);
+  hexBox.addEventListener("blur", () => {                 // bei Verlassen aufräumen
+    apply();
+    if (hexBox.classList.contains("bad")) {               // ungültig -> auf Wähler zurücksetzen
+      hexBox.value = picker.value.toUpperCase();
+      hexBox.classList.remove("bad");
+    }
+  });
+}
+linkColor(ui.target, ui.targetHex);
+linkColor(ui.hl, ui.hlHex);
+linkColor(ui.road, ui.roadHex);
+linkColor(ui.offroad, ui.offroadHex);
+
+/* ---------- PWA ---------- */
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost"))
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+})();
+</script>
+</body>
+</html>
